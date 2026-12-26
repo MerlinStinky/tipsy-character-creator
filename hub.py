@@ -17,7 +17,7 @@ DATA = Path(json.loads(POINTER.read_text("utf-8"))) if POINTER.exists() else HOM
 ITEMS = ("characters.json", "steps.json", "settings.json", "images", "profile")
 
 RECORDER = """
-document.addEventListener('click', e => {
+if (!window.__hubRecorder) window.__hubRecorder = true, window.addEventListener('click', e => {
   const el = e.target.closest('button,a,input,textarea,select,label,[role],[contenteditable=true]') || e.target;
   const q = s => JSON.stringify(s);
   let sel = null;
@@ -193,15 +193,40 @@ class Hub:
         if not exe:
             raise RuntimeError("Opera GX was not found.")
         self.ctx = self.pw.chromium.launch_persistent_context(
-            str(DATA / "profile"), executable_path=exe, headless=False)
+            str(DATA / "profile"), executable_path=exe, headless=False,
+            chromium_sandbox=True, no_viewport=True)
         self.ctx.add_init_script(RECORDER)
         self.page = self.ctx.pages[0] if self.ctx.pages else self.ctx.new_page()
         self.page.goto("https://tipsy.chat")
+
+    def arm(self):
+        """Put the click recorder in every open tab and clear old clicks."""
+        for page in self.ctx.pages:
+            try:
+                page.evaluate(RECORDER)
+                page.evaluate("sessionStorage.removeItem('__last')")
+            except Exception:
+                pass                        # internal browser pages refuse scripts
+
+    def clicked(self):
+        """Return the selector clicked in any tab, and switch to that tab."""
+        for page in self.ctx.pages:
+            try:
+                sel = page.evaluate("sessionStorage.getItem('__last')")
+            except Exception:
+                continue
+            if sel:
+                self.page = page
+                return sel
 
     def teach(self):
         self.running = False
         self.open()
         messagebox.showinfo("Teach", "Log in, open the Create Character form, then press OK.")
+        tabs = [p for p in self.ctx.pages if "tipsy.chat" in p.url]
+        if not tabs:
+            raise RuntimeError("Open the Tipsy form in the hub's Opera window first.")
+        self.page = next((p for p in tabs if "/create" in p.url), tabs[-1])
         steps = [{"action": "goto", "url": self.page.url}]
         while True:
             action = simpledialog.askstring("Teach", "Next step: fill, upload, click or done")
@@ -217,9 +242,9 @@ class Hub:
                 key = simpledialog.askstring("Teach", "Field name (name, intro, greeting...)")
                 if not key:
                     continue
-            self.page.evaluate("sessionStorage.removeItem('__last')")
+            self.arm()
             messagebox.showinfo("Teach", "Click it in the browser (type a value if it is a text box), then press OK.")
-            sel = self.page.evaluate("sessionStorage.getItem('__last')")
+            sel = self.clicked()
             if sel:
                 steps.append({"action": action, "selector": sel, "key": key})
             else:
