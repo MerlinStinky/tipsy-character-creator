@@ -1,21 +1,12 @@
-# Tipsy character creator
+# Tipsy Hub (Windows + Opera GX)
 
-Creates characters on tipsy.chat from a JSON file, using your own logged-in browser.
+1. Download `TipsyHub.exe` from Releases into a folder you can write to.
+2. Close Opera GX, start the hub, and press **Teach**. Log in and create one character by hand.
+3. Press **Add** (or **Import** a JSON list), then **Create pending**.
 
-## Use
-1. Download the program for your system from Releases. You need Chrome or Edge.
-2. Put it in its own folder with `characters.json` (copy `characters.example.json`) and any images.
-3. Run it and type `teach`. Log in and create one character by hand, following the prompts.
-   Then put that name in `done.json`, e.g. `["Mara"]`.
-4. Run it again and type `run`. From a terminal, `run --auto` skips the review pause.
+Data (characters, learned steps, login profile) starts in `%APPDATA%\TipsyHub` and is never uploaded. **Data folder** moves it.
+The folder holds your login, so do not choose a shared or public one.
+The hub checks this repository's releases at start; the repository must be public for that.
+To publish an update, commit and push a new tag such as `v2.0.1`.
 
-On macOS or Linux, first run `chmod +x` on the file and start it from a terminal.
-The programs are unsigned, so Windows or macOS may warn you.
-
-## Run from source
-    pip install -r requirements.txt
-    python tipsy_characters.py teach
-
-## Notes
-- Not affiliated with Tipsy. Follow its terms of service and keep batches small.
-- `tipsy_profile/` holds your login session. Never share or commit it.
+Not affiliated with Tipsy. Follow its terms of service and keep batches small.
