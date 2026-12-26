@@ -1,0 +1,8 @@
+tipsy_profile/
+characters.json
+steps.json
+done.json
+build/
+dist/
+*.spec
+__pycache__/
