@@ -36,7 +36,7 @@ PLACEHOLDERS = {"name": "A title or character name", "background": "Define your 
 
 
 def missing(char):
-    need = [*PLACEHOLDERS, *CHOICES, "avatar", "adult"]
+    need = [*PLACEHOLDERS, *CHOICES, "adult"]
     return [k for k in need if not char.get(k)]
 
 
@@ -329,7 +329,7 @@ class Hub:
             choices[key] = tk.StringVar()
             for v in values:
                 ttk.Radiobutton(row, text=v, value=v, variable=choices[key]).pack(side="left")
-        ttk.Button(win, text="Choose image", command=lambda: image.set(
+        ttk.Button(win, text="Choose image (optional)", command=lambda: image.set(
             filedialog.askopenfilename(parent=win))).pack(pady=4)
         ttk.Label(win, textvariable=image).pack()
         ttk.Label(win, text="Image prompt (leave empty to build it from the text above)").pack()
@@ -380,7 +380,7 @@ class Hub:
         paint_button.pack(side="left", padx=4)
         adult = tk.BooleanVar()
         ttk.Checkbutton(win, variable=adult, text="This character is an adult (18+) and I have "
-                        "the rights to the content and image").pack()
+                        "the rights to the content and any image").pack()
 
         previous = {}
 
@@ -438,7 +438,8 @@ class Hub:
                 return messagebox.showwarning("Missing", ", ".join(missing(char)), parent=win)
             if any(c["name"] == char["name"] for c in self.chars):
                 return messagebox.showwarning("Add", "That name is already stored.", parent=win)
-            char["avatar"] = keep_image(char["avatar"], DATA)
+            if char["avatar"]:
+                char["avatar"] = keep_image(char["avatar"], DATA)
             self.store(char)
             win.destroy()
             self.refresh()
@@ -484,11 +485,14 @@ class Hub:
 
         pick("Character")
         try:
+            if not char.get("avatar"):
+                raise LookupError("no saved image")
             with page.expect_file_chooser(timeout=8000) as chooser:
                 page.get_by_text("Create Avatar").click()
             chooser.value.set_files(str(DATA / char["avatar"]))
         except Exception:
-            messagebox.showinfo("Image", f"Add the image in the browser, then press OK:\n{DATA / char['avatar']}")
+            hint = DATA / char["avatar"] if char.get("avatar") else "Upload or generate one on the site."
+            messagebox.showinfo("Image", f"Add the image for {char['name']} in the browser, then press OK.\n{hint}")
         for key, hint in PLACEHOLDERS.items():
             page.get_by_placeholder(hint).fill(char[key])
         for key in CHOICES:
