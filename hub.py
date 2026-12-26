@@ -3,7 +3,10 @@ import hashlib, json, os, re, shutil, subprocess, sys, time, urllib.request
 from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
+import truststore
 from playwright.sync_api import sync_playwright
+
+truststore.inject_into_ssl()          # verify HTTPS the way Windows does
 
 try:
     from version import REPO, VERSION      # written by the GitHub build
