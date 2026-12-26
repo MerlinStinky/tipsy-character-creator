@@ -17,6 +17,11 @@ jobs:
         run: printf 'REPO="%s"\nVERSION="%s"\n' "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" > version.py
       - run: pyinstaller --onefile --windowed --collect-all playwright --hidden-import version --name TipsyHub hub.py
       - shell: bash
-        run: gh release create "$GITHUB_REF_NAME" dist/TipsyHub.exe --generate-notes
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/TipsyHub.exe --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/TipsyHub.exe --generate-notes
+          fi
         env:
           GH_TOKEN: ${{ github.token }}
