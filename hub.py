@@ -1,9 +1,9 @@
 """Tipsy Hub: a Windows app that creates characters on tipsy.chat using Opera GX."""
-import hashlib, json, os, re, shutil, subprocess, sys, time, urllib.request
+import base64, hashlib, json, os, re, shutil, subprocess, sys, threading, time, urllib.error, urllib.request
 from pathlib import Path
 import tkinter as tk
 from collections import Counter
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 import truststore
 from playwright.sync_api import sync_playwright
 
@@ -38,6 +38,82 @@ PLACEHOLDERS = {"name": "A title or character name", "background": "Define your 
 def missing(char):
     need = [*PLACEHOLDERS, *CHOICES, "avatar", "adult"]
     return [k for k in need if not char.get(k)]
+
+
+MODEL = "claude-sonnet-5-6"
+LIMITS = {"name": 50, "background": 8000, "description": 2000, "opening": 2000, "tagline": 110}
+WRITER = f"""You write characters for a chat roleplay site. Improve the user's draft, keeping their
+idea, names and facts, or create a character if the draft is thin. Make people want to reply: a
+distinct voice, a concrete motive and flaw, a tense or intriguing situation, and an opening that
+ends with something the reader can answer or act on, without deciding the reader's actions.
+Every character is clearly an adult. No sexually explicit content, no real people, and no
+characters from existing franchises.
+Character limits: {LIMITS}.
+Reply with only a JSON object with string keys name, background, description, opening, tagline,
+tags. tags is up to 5 comma-separated entries from: {", ".join(TAGS)}. Choose only tags that fit,
+preferring the popular ones given."""
+
+
+def api_key():
+    file = HOME / "api_key.txt"       # stays put when the data folder moves
+    return os.environ.get("ANTHROPIC_API_KEY") or (file.read_text("utf-8") if file.exists() else "")
+
+
+def write_character(key, draft):
+    body = {"model": MODEL, "max_tokens": 8000, "system": WRITER,
+            "messages": [{"role": "user", "content": json.dumps(draft)}]}
+    request = urllib.request.Request(
+        "https://api.anthropic.com/v1/messages", json.dumps(body).encode(),
+        {"x-api-key": key, "anthropic-version": "2026-10-21", "content-type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=180) as r:
+            reply = json.load(r)
+    except urllib.error.HTTPError as e:
+        if e.code == 401:
+            (HOME / "api_key.txt").unlink(missing_ok=True)
+        raise RuntimeError(f"AI request failed ({e.code}): {e.read().decode(errors='replace')[:300]}")
+    text = "".join(b.get("text", "") for b in reply["content"] if b.get("type") == "text")
+    try:
+        result = json.loads(text[text.index("{"):text.rindex("}") + 1])
+    except ValueError:
+        raise RuntimeError("The AI reply was incomplete or declined. Your text is unchanged.")
+    return {k: str(v)[:LIMITS.get(k, 200)] for k, v in result.items() if k in (*LIMITS, "tags")}
+
+
+STYLES = ("Semi-realistic illustration", "Anime", "Western comic art", "Realistic photography")
+IMAGE_RULES = "Non-sexual image. Any person shown is clearly an adult over 18."
+
+
+def image_prompt(draft, style, custom=""):
+    """Use the typed prompt, or build one from the character's own text."""
+    if not custom:
+        parts = [f"{k.title()}: {draft[k][:1500]}" for k in
+                 ("gender", "background", "description", "opening", "tagline", "tags") if draft.get(k)]
+        if not any(draft.get(k) for k in ("background", "description", "opening", "tagline")):
+            raise RuntimeError("Fill in some character text or type an image prompt first.")
+        custom = ("Vertical cover portrait of the one main character described below, in a setting "
+                  "that fits the opening scene. Fully clothed, expressive, no text or watermark.\n"
+                  + "\n".join(parts))
+    return f"{custom}\nStyle: {style}. {IMAGE_RULES}"
+
+
+def make_image(key, prompt):
+    body = {"model": "gpt-image-2.6-sunburst", "prompt": prompt, "n": 1,
+            "size": "1024x1536", "quality": "high"}
+    request = urllib.request.Request(
+        "https://api.openai.com/v1/images/generations", json.dumps(body).encode(),
+        {"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=400) as r:
+            data = base64.b64decode(json.load(r)["data"][0]["b64_json"])
+    except urllib.error.HTTPError as e:
+        if e.code == 401:
+            (HOME / "openai_key.txt").unlink(missing_ok=True)
+        raise RuntimeError(f"Image request failed ({e.code}): {e.read().decode(errors='replace')[:300]}")
+    name = f"images/{hashlib.sha256(data).hexdigest()[:16]}.png"
+    (DATA / "images").mkdir(exist_ok=True)
+    (DATA / name).write_bytes(data)
+    return name
 
 
 def count_tags(data, counts, under_tag=False):
@@ -256,9 +332,103 @@ class Hub:
         ttk.Button(win, text="Choose image", command=lambda: image.set(
             filedialog.askopenfilename(parent=win))).pack(pady=4)
         ttk.Label(win, textvariable=image).pack()
+        ttk.Label(win, text="Image prompt (leave empty to build it from the text above)").pack()
+        wanted = tk.Text(win, height=2, width=70, wrap="word")
+        wanted.pack(padx=8)
+        row = ttk.Frame(win)
+        row.pack(pady=4)
+        style = tk.StringVar(value=STYLES[0])
+        ttk.Combobox(row, textvariable=style, values=STYLES, state="readonly", width=28).pack(side="left")
+
+        def paint():
+            file = HOME / "openai_key.txt"
+            key = os.environ.get("OPENAI_API_KEY") or (file.read_text("utf-8") if file.exists() else "")
+            if not key:
+                key = (simpledialog.askstring("Image", "Paste your OpenAI API key", parent=win, show="*") or "").strip()
+                if not key:
+                    return
+                file.write_text(key, "utf-8")
+            draft = {k: b.get("1.0", "end").strip() for k, b in boxes.items()}
+            draft["gender"] = choices["gender"].get()
+            prompt = image_prompt(draft, style.get(), wanted.get("1.0", "end").strip())
+            result = {}
+
+            def work():
+                try:
+                    result["ok"] = make_image(key, prompt)
+                except Exception as e:
+                    result["error"] = e
+
+            job = threading.Thread(target=work, daemon=True)
+            job.start()
+            paint_button.config(state="disabled", text="Generating...")
+
+            def poll():
+                if not win.winfo_exists():
+                    return
+                if job.is_alive():
+                    return win.after(500, poll)
+                paint_button.config(state="normal", text="Generate image")
+                if "error" in result:
+                    return messagebox.showerror("Image", str(result["error"]), parent=win)
+                image.set(result["ok"])
+                os.startfile(DATA / result["ok"])
+
+            poll()
+
+        paint_button = ttk.Button(row, text="Generate image", command=lambda: self.safe(paint))
+        paint_button.pack(side="left", padx=4)
         adult = tk.BooleanVar()
         ttk.Checkbutton(win, variable=adult, text="This character is an adult (18+) and I have "
                         "the rights to the content and image").pack()
+
+        previous = {}
+
+        def put(values):
+            for k, v in values.items():
+                boxes[k].delete("1.0", "end")
+                boxes[k].insert("1.0", v)
+
+        def ai():
+            key = api_key()
+            if not key:
+                key = (simpledialog.askstring("AI", "Paste your Anthropic API key", parent=win, show="*") or "").strip()
+                if not key:
+                    return
+                (HOME / "api_key.txt").write_text(key, "utf-8")
+            draft = {k: b.get("1.0", "end").strip() for k, b in boxes.items()}
+            draft.update(gender=choices["gender"].get(), popular_tags=load("tags.json", []))
+            result = {}
+
+            def work():
+                try:
+                    result["ok"] = write_character(key, draft)
+                except Exception as e:
+                    result["error"] = e
+
+            job = threading.Thread(target=work, daemon=True)
+            job.start()
+            button.config(state="disabled", text="Writing...")
+
+            def poll():
+                if not win.winfo_exists():
+                    return
+                if job.is_alive():
+                    return win.after(300, poll)
+                button.config(state="normal", text="AI create / enhance")
+                if "error" in result:
+                    return messagebox.showerror("AI", str(result["error"]), parent=win)
+                previous.clear()
+                previous.update({k: b.get("1.0", "end").strip() for k, b in boxes.items()})
+                put(result["ok"])
+
+            poll()
+
+        bar = ttk.Frame(win)
+        bar.pack(pady=4)
+        button = ttk.Button(bar, text="AI create / enhance", command=lambda: self.safe(ai))
+        button.pack(side="left", padx=4)
+        ttk.Button(bar, text="Undo AI", command=lambda: put(previous)).pack(side="left")
 
         def done():
             char = {k: b.get("1.0", "end").strip() for k, b in boxes.items()}
